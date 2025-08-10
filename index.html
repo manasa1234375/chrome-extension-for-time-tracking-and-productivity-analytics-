@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Productivity Tracker</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <link href="https://cdn.jsdelivr.net/npm/tailwindcss@2.2.19/dist/tailwind.min.css" rel="stylesheet">
+    <style>
+        body {
+            width: 400px;
+            height: 500px;
+            font-family: Arial, sans-serif;
+        }
+        #chart-container {
+            max-width: 100%;
+            height: 200px;
+        }
+        .error-message {
+            color: red;
+            font-size: 14px;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body class="p-4 bg-gray-100">
+    <div id="root"></div>
+    <script src="https://cdn.jsdelivr.net/npm/react@18.2.0/umd/react.development.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/react-dom@18.2.0/umd/react-dom.development.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.22.5/babel.min.js"></script>
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        const ProductivityTracker = () => {
+            const [data, setData] = useState({ productive: 0, unproductive: 0 });
+            const [error, setError] = useState(null);
+            const [activeDomain, setActiveDomain] = useState('');
+            const chartRef = React.useRef(null);
+
+            // Predefined productive and unproductive domains
+            const productiveDomains = ['github.com', 'stackoverflow.com', 'docs.google.com'];
+            const unproductiveDomains = ['youtube.com', 'facebook.com', 'reddit.com'];
+
+            // Load stored data from localStorage
+            const loadData = () => {
+                try {
+                    const stored = localStorage.getItem('productivityData');
+                    return stored ? JSON.parse(stored) : { productive: 0, unproductive: 0 };
+                } catch (err) {
+                    setError('Failed to load data: ' + err.message);
+                    return { productive: 0, unproductive: 0 };
+                }
+            };
+
+            // Save data to localStorage
+            const saveData = (newData) => {
+                try {
+                    localStorage.setItem('productivityData', JSON.stringify(newData));
+                    setData(newData);
+                } catch (err) {
+                    setError('Failed to save data: ' + err.message);
+                }
+            };
+
+            // Initialize chart
+            useEffect(() => {
+                if (!window.Chart) {
+                    setError('Chart.js failed to load. Check CDN connection.');
+                    return;
+                }
+
+                const ctx = document.getElementById('productivityChart')?.getContext('2d');
+                if (!ctx) {
+                    setError('Canvas element not found.');
+                    return;
+                }
+
+                chartRef.current = new Chart(ctx, {
+                    type: 'pie',
+                    data: {
+                        labels: ['Productive', 'Unproductive'],
+                        datasets: [{
+                            data: [data.productive, data.unproductive],
+                            backgroundColor: ['#34D399', '#F87171'],
+                            borderColor: ['#fff', '#fff'],
+                            borderWidth: 1
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { position: 'top' },
+                            title: { display: true, text: 'Productivity Breakdown' }
+                        }
+                    }
+                });
+
+                return () => {
+                    if (chartRef.current) {
+                        chartRef.current.destroy();
+                    }
+                };
+            }, []);
+
+            // Update chart when data changes
+            useEffect(() => {
+                if (chartRef.current) {
+                    chartRef.current.data.datasets[0].data = [data.productive, data.unproductive];
+                    chartRef.current.update();
+                }
+            }, [data]);
+
+            // Track active tab time
+            useEffect(() => {
+                let intervalId;
+                try {
+                    setData(loadData());
+
+                    const trackTime = () => {
+                        chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+                            if (tabs[0]) {
+                                const url = new URL(tabs[0].url);
+                                const domain = url.hostname;
+                                setActiveDomain(domain);
+
+                                const isProductive = productiveDomains.some(d => domain.includes(d));
+                                const isUnproductive = unproductiveDomains.some(d => domain.includes(d));
+
+                                if (isProductive || isUnproductive) {
+                                    setData(prev => {
+                                        const newData = {
+                                            productive: isProductive ? prev.productive + 1 : prev.productive,
+                                            unproductive: isUnproductive ? prev.unproductive + 1 : prev.unproductive
+                                        };
+                                        saveData(newData);
+                                        return newData;
+                                    });
+                                }
+                            }
+                        });
+                    };
+
+                    intervalId = setInterval(trackTime, 1000); // Update every second
+
+                    return () => clearInterval(intervalId);
+                } catch (err) {
+                    setError('Failed to track time: ' + err.message);
+                    console.error('Tracking error:', err);
+                }
+            }, []);
+
+            return (
+                <div className="space-y-4">
+                    <h1 className="text-xl font-bold text-gray-800">Productivity Tracker</h1>
+                    <p className="text-sm text-gray-600">Active Domain: {activeDomain || 'None'}</p>
+                    <div id="chart-container" className="relative">
+                        <canvas id="productivityChart"></canvas>
+                    </div>
+                    <div className="text-sm">
+                        <p>Productive Time: {Math.floor(data.productive / 60)}m {data.productive % 60}s</p>
+                        <p>Unproductive Time: {Math.floor(data.unproductive / 60)}m {data.unproductive % 60}s</p>
+                    </div>
+                    <button
+                        className="w-full bg-blue-500 text-white py-2 rounded hover:bg-blue-600"
+                        onClick={() => {
+                            const resetData = { productive: 0, unproductive: 0 };
+                            saveData(resetData);
+                            setError(null);
+                        }}
+                    >
+                        Reset Data
+                    </button>
+                    {error && <p className="error-message">{error}</p>}
+                </div>
+            );
+        };
+
+        try {
+            const root = ReactDOM.createRoot(document.getElementById('root'));
+            root.render(<ProductivityTracker />);
+            console.log('React app rendered successfully');
+        } catch (err) {
+            console.error('React render error:', err);
+            document.getElementById('root').innerHTML = 
+                `<p style="color: red;">Failed to render app: ${err.message}</p>`;
+        }
+    </script>
+</body>
+</html>
